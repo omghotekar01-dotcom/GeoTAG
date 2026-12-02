@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -83,6 +85,7 @@ import com.example.ui.gallery.GalleryViewModel
 import com.example.ui.theme.AmberSignal
 import com.example.ui.theme.ErrorCoral
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.SlateDeep
 import com.example.ui.theme.TealGps
 import java.io.File
 import java.text.SimpleDateFormat
@@ -162,7 +165,7 @@ fun PhotoDetailScreen(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
+                            listOf(Color.Black.copy(alpha = 0.80f), Color.Transparent)
                         )
                     )
                     .statusBarsPadding()
@@ -199,41 +202,62 @@ fun PhotoDetailScreen(
                     )
                 }
 
-                if (currentPhoto.hasVisualOverlay) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(end = 6.dp)
+                ) {
+                    if (currentPhoto.hasVisualOverlay) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(TealGps.copy(alpha = 0.22f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "GPS Stamp",
+                                color = TealGps,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(TealGps.copy(alpha = 0.22f))
+                            .background(Color.White.copy(alpha = 0.14f))
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = "GPS Stamp",
-                            color = TealGps,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            text = "${pagerState.currentPage + 1}/${photoList.size}",
+                            color = Color.White,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp
                         )
                     }
                 }
             }
         }
 
-        // Bottom Action Bar
+        // Floating Frosted Bottom Action Dock
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Row(
                 modifier = Modifier
+                    .widthIn(max = 460.dp)
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))
-                        )
-                    )
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(SlateDeep.copy(alpha = 0.86f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -395,7 +419,7 @@ private fun DetailActionButton(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag(testTag)
@@ -404,7 +428,7 @@ private fun DetailActionButton(
             imageVector = icon,
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(22.dp)
         )
         Text(text = label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
@@ -459,7 +483,10 @@ private fun ExifMetadataSheet(
                     summary.accuracyMeters?.let { "±${it.toInt()} m" } ?: "Unavailable"
                 )
                 ExifRow("Address", summary.address.ifBlank { "Unavailable" })
-                ExifRow("City / Country", listOf(summary.city, summary.country).filter { it.isNotBlank() }.joinToString(", ").ifBlank { "Unavailable" })
+                ExifRow(
+                    "City / Country",
+                    listOf(summary.city, summary.country).filter { it.isNotBlank() }.joinToString(", ").ifBlank { "Unavailable" }
+                )
                 if (summary.groupTag.isNotBlank()) {
                     ExifRow("Group Tag", "#${summary.groupTag}")
                 }
