@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TerraStamp</string>
+    <string name="nav_camera">Camera</string>
+    <string name="nav_gallery">Gallery</string>
+    <string name="overlay_on">Stamp ON</string>
+    <string name="overlay_off">Stamp OFF</string>
+    <string name="acquiring_gps">Acquiring GPS signal…</string>
+    <string name="gps_locked">GPS Locked</string>
+    <string name="gps_unavailable">GPS Unavailable</string>
+    <string name="permission_title">Camera &amp; Location Access</string>
+    <string name="permission_body">TerraStamp uses your camera to take photos and your real-time GPS location to stamp coordinates, address, and EXIF metadata onto each shot.</string>
+    <string name="permission_button">Enable Camera &amp; GPS</string>
+    <string name="empty_gallery_title">No Geotagged Photos Yet</string>
+    <string name="empty_gallery_subtitle">Capture a photo with the camera to automatically embed real-time GPS coordinates and address data.</string>
+    <string name="open_camera">Open Camera</string>
+    <string name="search_locations_hint">Search city, street, or group…</string>
+    <string name="filter_all">All</string>
+    <string name="filter_stamped">Stamped</string>
+    <string name="filter_gps_only">Has GPS</string>
+    <string name="sort_newest">Newest</string>
+    <string name="sort_oldest">Oldest</string>
+    <string name="sort_nearest">Nearest</string>
+    <string name="sort_location_az">Location A–Z</string>
+    <string name="cd_capture_photo">Capture photo</string>
+    <string name="cd_switch_camera">Switch camera</string>
+    <string name="cd_toggle_flash">Toggle flash</string>
+    <string name="cd_toggle_overlay">Toggle GPS overlay</string>
+    <string name="cd_open_gallery">Open gallery</string>
+    <string name="cd_customize_stamp">Customize stamp</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_photo_info">Photo EXIF metadata</string>
+    <string name="cd_open_in_maps">Open location in Maps</string>
+    <string name="cd_share_photo">Share photo</string>
+    <string name="cd_delete_photo">Delete photo</string>
+</resources>

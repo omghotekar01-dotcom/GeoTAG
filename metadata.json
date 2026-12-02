@@ -1,0 +1,6 @@
+{
+  "name": "TerraStamp",
+  "description": "Ad-free GPS geotag camera and location-indexed photo gallery with live coordinate overlays and EXIF metadata embedding.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
