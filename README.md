@@ -9,16 +9,18 @@ TerraStamp is an ad-free, fast Android camera and photo-log application built wi
 Every push to `main` (or tagged release `v*`) automatically builds an installable Android APK via **GitHub Actions**:
 
 ### Option 1: Direct Download from GitHub Releases (Recommended on Phone)
+> Note: Enable **Settings → Actions → General → Workflow permissions → Read and write permissions** in your GitHub repository so the workflow can automatically publish Releases.
+
 1. Open this repository on your Android phone and tap **Releases** (or go to `/releases`).
 2. Under **TerraStamp Latest Build** (or the latest version tag), tap **`TerraStamp-latest.apk`** to download.
 3. Open the downloaded `.apk` file and confirm **Install** (enable *Install unknown apps* for your browser if prompted).
 
-### Option 2: Download from GitHub Actions Artifacts
+### Option 2: Download from GitHub Actions Artifacts (Works Even Without Release Permissions)
 1. Open the **Actions** tab in this repository.
 2. Select the latest **Build Android APK** workflow run.
-3. Under **Artifacts**, download **`TerraStamp-APK`**, extract the zip, and install **`TerraStamp-latest.apk`**.
+3. Under **Artifacts**, download **`TerraStamp-APK`**, extract the zip on your phone, and install **`TerraStamp-latest.apk`**.
 
-> Tip: You can also track this repository URL in **Obtainium** to receive automatic one-tap mobile updates whenever a new build is published.
+> Tip: You can also track this repository URL in **Obtainium** to receive automatic one-tap mobile updates whenever a new Release is published.
 
 ---
 
