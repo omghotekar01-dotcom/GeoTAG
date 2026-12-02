@@ -11,11 +11,12 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,6 +27,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,66 +44,51 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Exposure
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.GridOff
 import androidx.compose.material.icons.filled.GridOn
-import androidx.compose.material.icons.filled.LocationOff
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Splitscreen
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -113,24 +100,22 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.example.R
-import com.example.data.local.PhotoEntity
-import com.example.model.StampConfig
+import com.example.model.StampPosition
 import com.example.ui.components.GpsOverlayCard
+import com.example.ui.components.TerraStampLogo
 import com.example.ui.theme.AmberSignal
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateDeep
+import com.example.ui.theme.SpaceGroteskFamily
 import com.example.ui.theme.TealGps
-import com.example.ui.theme.WarningGold
 import kotlinx.coroutines.delay
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
@@ -145,8 +130,6 @@ fun CameraScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val latestPhoto by viewModel.latestPhoto.collectAsStateWithLifecycle()
     val totalPhotoCount by viewModel.totalPhotoCount.collectAsStateWithLifecycle()
-
-    var showCompositionGrid by remember { mutableStateOf(false) }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -229,15 +212,22 @@ fun CameraScreen(
     var shutterFlashVisible by remember { mutableStateOf(false) }
     var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
 
+    val currentAfAeLocked by rememberUpdatedState(uiState.afAeLocked)
+    val currentZoomRatio by rememberUpdatedState(uiState.zoomRatio)
+    val currentCamera by rememberUpdatedState(cameraInstance)
+
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     DisposableEffect(Unit) {
         onDispose { cameraExecutor.shutdown() }
     }
 
-    LaunchedEffect(focusTapOffset) {
-        if (focusTapOffset != null) {
-            delay(900)
+    LaunchedEffect(focusTapOffset, uiState.afAeLocked) {
+        if (focusTapOffset != null && !uiState.afAeLocked) {
+            delay(1800)
             focusTapOffset = null
+            if (!uiState.afAeLocked) {
+                viewModel.setFocusStatus(FocusStatus.CONTINUOUS)
+            }
         }
     }
 
@@ -252,11 +242,16 @@ fun CameraScreen(
         cameraInstance?.cameraControl?.setZoomRatio(uiState.zoomRatio)
     }
 
-    LaunchedEffect(uiState.flashOption, imageCapture) {
-        imageCapture?.flashMode = uiState.flashOption.imageCaptureMode
+    LaunchedEffect(uiState.exposureIndex, cameraInstance) {
+        cameraInstance?.cameraControl?.setExposureCompensationIndex(uiState.exposureIndex)
     }
 
-    val triggerCapture = {
+    LaunchedEffect(uiState.flashOption, imageCapture, cameraInstance) {
+        imageCapture?.flashMode = uiState.flashOption.imageCaptureMode
+        cameraInstance?.cameraControl?.enableTorch(uiState.flashOption.isTorch)
+    }
+
+    val executePhotoCapture = {
         val capture = imageCapture
         if (capture != null && !uiState.isCapturing) {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -280,6 +275,14 @@ fun CameraScreen(
                     }
                 }
             )
+        }
+    }
+
+    val onShutterPressed = {
+        if (uiState.countdownRemaining != null) {
+            viewModel.cancelCountdown()
+        } else {
+            viewModel.startTimedCapture(executePhotoCapture)
         }
     }
 
@@ -312,7 +315,7 @@ fun CameraScreen(
                 }
             }
 
-            LaunchedEffect(uiState.lensFacing, hasCameraPermission) {
+            LaunchedEffect(uiState.lensFacing, uiState.aspectRatio, hasCameraPermission) {
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
                 cameraProviderFuture.addListener(
                     {
@@ -327,12 +330,24 @@ fun CameraScreen(
                                 return@addListener
                             }
 
-                            val preview = Preview.Builder().build().also {
-                                it.surfaceProvider = previewView.surfaceProvider
+                            val aspectStrategy = if (uiState.aspectRatio == CameraAspectRatio.RATIO_16_9) {
+                                AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                            } else {
+                                AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
                             }
+                            val resSelector = ResolutionSelector.Builder()
+                                .setAspectRatioStrategy(aspectStrategy)
+                                .build()
+
+                            val preview = Preview.Builder()
+                                .setResolutionSelector(resSelector)
+                                .build()
+                                .also { it.surfaceProvider = previewView.surfaceProvider }
 
                             val capture = ImageCapture.Builder()
-                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                                .setResolutionSelector(resSelector)
+                                .setJpegQuality(96)
                                 .setFlashMode(uiState.flashOption.imageCaptureMode)
                                 .build()
 
@@ -348,8 +363,20 @@ fun CameraScreen(
                             imageCapture = capture
                             cameraError = null
 
-                            val maxZoom = boundCamera.cameraInfo.zoomState.value?.maxZoomRatio ?: 4f
-                            viewModel.updateMaxZoom(maxZoom)
+                            val zoomState = boundCamera.cameraInfo.zoomState.value
+                            viewModel.updateZoomBounds(
+                                minZoom = zoomState?.minZoomRatio ?: 1.0f,
+                                maxZoom = zoomState?.maxZoomRatio ?: 6.0f
+                            )
+
+                            val expState = boundCamera.cameraInfo.exposureState
+                            if (expState.isExposureCompensationSupported) {
+                                viewModel.updateExposureRange(
+                                    minIdx = expState.exposureCompensationRange.lower,
+                                    maxIdx = expState.exposureCompensationRange.upper,
+                                    step = expState.exposureCompensationStep.toFloat()
+                                )
+                            }
                         } catch (e: Exception) {
                             cameraError = "Unable to initialize camera: ${e.localizedMessage ?: "Check hardware"}"
                         }
@@ -358,375 +385,574 @@ fun CameraScreen(
                 )
             }
 
-            AndroidView(
-                factory = {
-                    previewView.apply {
-                        setOnTouchListener { v, event ->
-                            if (event.action == MotionEvent.ACTION_UP) {
-                                val point = meteringPointFactory.createPoint(event.x, event.y)
-                                val action = FocusMeteringAction.Builder(
-                                    point,
-                                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-                                )
-                                    .setAutoCancelDuration(3, TimeUnit.SECONDS)
-                                    .build()
-                                cameraInstance?.cameraControl?.startFocusAndMetering(action)
-                                focusTapOffset = Offset(event.x, event.y)
-                                v.performClick()
-                            }
-                            true
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Optional Rule-of-Thirds Composition Grid
-            if (showCompositionGrid) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val lineColor = Color.White.copy(alpha = 0.24f)
-                    val thirdW = size.width / 3f
-                    val thirdH = size.height / 3f
-                    drawLine(lineColor, Offset(thirdW, 0f), Offset(thirdW, size.height), strokeWidth = 1.5f)
-                    drawLine(lineColor, Offset(thirdW * 2, 0f), Offset(thirdW * 2, size.height), strokeWidth = 1.5f)
-                    drawLine(lineColor, Offset(0f, thirdH), Offset(size.width, thirdH), strokeWidth = 1.5f)
-                    drawLine(lineColor, Offset(0f, thirdH * 2), Offset(size.width, thirdH * 2), strokeWidth = 1.5f)
-                }
-            }
-
-            // Focus reticle
-            focusTapOffset?.let { offset ->
+            val viewfinderContent: @Composable (Modifier) -> Unit = { boxModifier ->
                 Box(
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                (offset.x - 36f).roundToInt(),
-                                (offset.y - 36f).roundToInt()
-                            )
-                        }
-                        .size(56.dp)
-                        .border(2.dp, AmberSignal, CircleShape)
-                )
-            }
-
-            cameraError?.let { errorMsg ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(SlateDeep.copy(alpha = 0.88f))
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = errorMsg,
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyLarge,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = shutterFlashVisible,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.White.copy(alpha = 0.55f))
-                )
-            }
-
-            // Top gradient scrim
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(130.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
-                        )
-                    )
-            )
-
-            // Top HUD Controls
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(
-                        start = 14.dp,
-                        end = if (isWideLandscape) 128.dp else 14.dp,
-                        top = 10.dp,
-                        bottom = 10.dp
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                GpsStatusPill(
-                    hasPermission = hasLocationPermission,
-                    hasFix = gpsTelemetry.hasFix,
-                    isAcquiring = gpsTelemetry.isAcquiring,
-                    accuracyMeters = gpsTelemetry.accuracyMeters,
-                    onClick = {
-                        if (!hasLocationPermission) {
-                            permissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        } else {
-                            viewModel.refreshLocation()
-                        }
-                    }
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
-                ) {
-                    OverlayToggleChip(
-                        enabled = stampConfig.overlayEnabled,
-                        onToggle = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.toggleOverlay()
-                        }
-                    )
-
-                    // Quick Group Tag Chip
-                    Surface(
-                        onClick = { viewModel.setCustomizeSheetVisible(true) },
-                        color = if (stampConfig.groupTag.isNotBlank()) {
-                            AmberSignal.copy(alpha = 0.24f)
-                        } else {
-                            Color.Black.copy(alpha = 0.50f)
-                        },
-                        shape = RoundedCornerShape(24.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (stampConfig.groupTag.isNotBlank()) AmberSignal else Color.White.copy(alpha = 0.26f)
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("customize_stamp_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (stampConfig.groupTag.isNotBlank()) Icons.Default.Tag else Icons.Default.Tune,
-                                contentDescription = stringResource(R.string.cd_customize_stamp),
-                                tint = if (stampConfig.groupTag.isNotBlank()) AmberSignal else Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            if (stampConfig.groupTag.isNotBlank()) {
-                                Text(
-                                    text = stampConfig.groupTag,
-                                    color = AmberSignal,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp)
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { showCompositionGrid = !showCompositionGrid },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.48f))
-                            .testTag("grid_toggle_button")
-                    ) {
-                        Icon(
-                            imageVector = if (showCompositionGrid) Icons.Default.GridOn else Icons.Default.GridOff,
-                            contentDescription = "Toggle composition grid",
-                            tint = if (showCompositionGrid) TealGps else Color.White
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { viewModel.cycleFlash() },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.48f))
-                            .testTag("flash_button")
-                    ) {
-                        val flashIcon = when (uiState.flashOption) {
-                            FlashOption.AUTO -> Icons.Default.FlashAuto
-                            FlashOption.ON -> Icons.Default.FlashOn
-                            FlashOption.OFF -> Icons.Default.FlashOff
-                        }
-                        Icon(
-                            imageVector = flashIcon,
-                            contentDescription = stringResource(R.string.cd_toggle_flash),
-                            tint = if (uiState.flashOption == FlashOption.ON) AmberSignal else Color.White
-                        )
-                    }
-                }
-            }
-
-            if (isWideLandscape) {
-                // Wide / Landscape Adaptive Layout:
-                // Overlay card at bottom-left, vertical shutter rail on the right!
-                AnimatedVisibility(
-                    visible = stampConfig.overlayEnabled,
-                    enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-                        slideInVertically { it / 4 },
-                    exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                        slideOutVertically { it / 4 },
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .navigationBarsPadding()
-                        .padding(start = 18.dp, bottom = 18.dp, end = 136.dp)
-                ) {
-                    GpsOverlayCard(
-                        telemetry = gpsTelemetry,
-                        stampConfig = stampConfig,
-                        modifier = Modifier
-                            .widthIn(max = 460.dp)
-                            .testTag("live_gps_overlay_card")
-                    )
-                }
-
-                // Right-side Ergonomic Shutter Rail
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.76f))
-                            )
-                        )
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 18.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.SpaceEvenly,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    if (uiState.maxZoomRatio > 1.2f) {
-                        ZoomSelectorColumn(
-                            zoomRatio = uiState.zoomRatio,
-                            maxZoomRatio = uiState.maxZoomRatio,
-                            onSelectZoom = { viewModel.setZoomRatio(it) }
-                        )
-                    }
-
-                    FlipCameraButton(onClick = { viewModel.flipCamera() })
-
-                    ShutterButton(
-                        isCapturing = uiState.isCapturing,
-                        enabled = !uiState.isCapturing && imageCapture != null,
-                        onClick = triggerCapture
-                    )
-
-                    GalleryThumbnailButton(
-                        latestPhoto = latestPhoto,
-                        photoCount = totalPhotoCount,
-                        onClick = onNavigateToGallery
-                    )
-                }
-            } else {
-                // Portrait Layout:
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(270.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))
-                            )
-                        )
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    AnimatedVisibility(
-                        visible = stampConfig.overlayEnabled,
-                        enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-                            slideInVertically { it / 4 },
-                        exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                            slideOutVertically { it / 4 }
-                    ) {
-                        GpsOverlayCard(
-                            telemetry = gpsTelemetry,
-                            stampConfig = stampConfig,
-                            modifier = Modifier
-                                .widthIn(max = 520.dp)
-                                .padding(bottom = 12.dp)
-                                .testTag("live_gps_overlay_card")
-                        )
-                    }
-
-                    if (uiState.maxZoomRatio > 1.2f) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(Color.Black.copy(alpha = 0.50f))
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(1.0f, 2.0f).forEach { zoom ->
-                                if (zoom <= uiState.maxZoomRatio) {
-                                    val selected = kotlin.math.abs(uiState.zoomRatio - zoom) < 0.25f
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (selected) AmberSignal else Color.Transparent)
-                                            .clickable { viewModel.setZoomRatio(zoom) }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = "${zoom.toInt()}x",
-                                            color = Color.White,
-                                            fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                    modifier = boxModifier
+                        .background(Color.Black)
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, _, zoom, _ ->
+                                if (zoom != 1f) {
+                                    viewModel.setZoomRatio(currentZoomRatio * zoom)
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.height(14.dp))
+                ) {
+                    AndroidView(
+                        factory = {
+                            previewView.apply {
+                                setOnTouchListener { v, event ->
+                                    if (event.action == MotionEvent.ACTION_UP && event.pointerCount == 1) {
+                                        val point = meteringPointFactory.createPoint(event.x, event.y)
+                                        val actionBuilder = FocusMeteringAction.Builder(
+                                            point,
+                                            FocusMeteringAction.FLAG_AF or
+                                                FocusMeteringAction.FLAG_AE or
+                                                FocusMeteringAction.FLAG_AWB
+                                        )
+                                        if (currentAfAeLocked) {
+                                            actionBuilder.disableAutoCancel()
+                                        } else {
+                                            actionBuilder.setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                        }
+                                        focusTapOffset = Offset(event.x, event.y)
+                                        viewModel.setFocusStatus(FocusStatus.FOCUSING)
+                                        val future = currentCamera?.cameraControl
+                                            ?.startFocusAndMetering(actionBuilder.build())
+                                        future?.addListener(
+                                            {
+                                                val ok = runCatching { future.get().isFocusSuccessful }.getOrDefault(true)
+                                                viewModel.setFocusStatus(
+                                                    when {
+                                                        currentAfAeLocked -> FocusStatus.AF_AE_LOCKED
+                                                        ok -> FocusStatus.FOCUSED
+                                                        else -> FocusStatus.CONTINUOUS
+                                                    }
+                                                )
+                                            },
+                                            ContextCompat.getMainExecutor(context)
+                                        )
+                                        v.performClick()
+                                    }
+                                    true
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    if (uiState.gridMode != GridMode.OFF) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val lineColor = Color.White.copy(alpha = 0.28f)
+                            if (uiState.gridMode == GridMode.THIRDS) {
+                                val thirdW = size.width / 3f
+                                val thirdH = size.height / 3f
+                                drawLine(lineColor, Offset(thirdW, 0f), Offset(thirdW, size.height), strokeWidth = 1.5f)
+                                drawLine(lineColor, Offset(thirdW * 2, 0f), Offset(thirdW * 2, size.height), strokeWidth = 1.5f)
+                                drawLine(lineColor, Offset(0f, thirdH), Offset(size.width, thirdH), strokeWidth = 1.5f)
+                                drawLine(lineColor, Offset(0f, thirdH * 2), Offset(size.width, thirdH * 2), strokeWidth = 1.5f)
+                            } else {
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                drawLine(lineColor, Offset(cx - 48f, cy), Offset(cx + 48f, cy), strokeWidth = 2f)
+                                drawLine(lineColor, Offset(cx, cy - 48f), Offset(cx, cy + 48f), strokeWidth = 2f)
+                                drawCircle(
+                                    color = TealGps.copy(alpha = 0.45f),
+                                    radius = 58f,
+                                    center = Offset(cx, cy),
+                                    style = Stroke(2f)
+                                )
+                            }
+                        }
                     }
 
-                    Row(
+                    focusTapOffset?.let { offset ->
+                        val reticleColor = when (uiState.focusStatus) {
+                            FocusStatus.FOCUSED, FocusStatus.AF_AE_LOCKED -> TealGps
+                            else -> AmberSignal
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.offset {
+                                IntOffset(
+                                    (offset.x - 42f).roundToInt(),
+                                    (offset.y - 42f).roundToInt()
+                                )
+                            }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .border(2.dp, reticleColor, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(reticleColor)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = when (uiState.focusStatus) {
+                                        FocusStatus.AF_AE_LOCKED -> "AF/AE LOCKED"
+                                        FocusStatus.FOCUSED -> "FOCUSED"
+                                        FocusStatus.FOCUSING -> "FOCUSING…"
+                                        FocusStatus.CONTINUOUS -> "AUTO"
+                                    },
+                                    color = reticleColor,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    uiState.countdownRemaining?.let { sec ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.35f))
+                                .clickable { viewModel.cancelCountdown() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = sec.toString(),
+                                    color = Color.White,
+                                    fontFamily = SpaceGroteskFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 86.sp
+                                )
+                                Text(
+                                    text = "Tap to cancel",
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+
+                    cameraError?.let { errorMsg ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(SlateDeep.copy(alpha = 0.88f))
+                                .padding(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = errorMsg,
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = shutterFlashVisible,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White.copy(alpha = 0.55f))
+                        )
+                    }
+
+                    if (uiState.zoomRatio > 1.04f || uiState.zoomRatio < 0.96f) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.60f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, AmberSignal.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = String.format(Locale.US, "%.1fx", uiState.zoomRatio),
+                                color = AmberSignal,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (uiState.splitScreenMode) {
+                SplitCameraLayout(
+                    isWideLandscape = isWideLandscape,
+                    viewfinderContent = viewfinderContent,
+                    gpsTelemetry = gpsTelemetry,
+                    stampConfig = stampConfig,
+                    uiState = uiState,
+                    latestPhoto = latestPhoto,
+                    totalPhotoCount = totalPhotoCount,
+                    hasLocationPermission = hasLocationPermission,
+                    imageCaptureAvailable = imageCapture != null,
+                    onRequestLocation = {
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    },
+                    onRefreshGps = { viewModel.refreshLocation() },
+                    onToggleSplitScreen = { viewModel.toggleSplitScreenMode() },
+                    onToggleOverlay = { viewModel.toggleOverlay() },
+                    onUpdateStampConfig = { viewModel.updateStampConfig(it) },
+                    onCustomizeStamp = { viewModel.setCustomizeSheetVisible(true) },
+                    onCycleFlash = { viewModel.cycleFlash() },
+                    onCycleAspect = { viewModel.cycleAspectRatio() },
+                    onCycleTimer = { viewModel.cycleTimer() },
+                    onCycleGrid = { viewModel.cycleGridMode() },
+                    onToggleFocusLock = {
+                        if (uiState.afAeLocked) {
+                            cameraInstance?.cameraControl?.cancelFocusAndMetering()
+                            focusTapOffset = null
+                        }
+                        viewModel.toggleAfAeLock()
+                    },
+                    onToggleZoomSlider = { viewModel.toggleZoomSlider() },
+                    onSelectZoom = { viewModel.setZoomRatio(it) },
+                    onToggleExposureSlider = { viewModel.toggleExposureSlider() },
+                    onSetExposure = { viewModel.setExposureIndex(it) },
+                    onShutterClick = onShutterPressed,
+                    onFlipCamera = { viewModel.flipCamera() },
+                    onNavigateToGallery = onNavigateToGallery
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    viewfinderContent(Modifier.fillMaxSize())
+
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 420.dp)
-                            .padding(bottom = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
+                            .height(145.dp)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
+                                )
+                            )
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopStart)
+                            .statusBarsPadding()
+                            .padding(
+                                start = 14.dp,
+                                end = if (isWideLandscape) 128.dp else 14.dp,
+                                top = 8.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        GalleryThumbnailButton(
-                            latestPhoto = latestPhoto,
-                            photoCount = totalPhotoCount,
-                            onClick = onNavigateToGallery
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TerraStampLogo(compact = true)
+                                GpsStatusPill(
+                                    hasPermission = hasLocationPermission,
+                                    hasFix = gpsTelemetry.hasFix,
+                                    isAcquiring = gpsTelemetry.isAcquiring,
+                                    accuracyMeters = gpsTelemetry.accuracyMeters,
+                                    onClick = {
+                                        if (!hasLocationPermission) {
+                                            permissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                                )
+                                            )
+                                        } else {
+                                            viewModel.refreshLocation()
+                                        }
+                                    }
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OverlayToggleChip(
+                                    enabled = stampConfig.overlayEnabled,
+                                    onToggle = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.toggleOverlay()
+                                    }
+                                )
+
+                                TopHudIconButton(
+                                    icon = Icons.Default.Splitscreen,
+                                    contentDescription = stringResource(R.string.cd_split_screen),
+                                    active = false,
+                                    testTag = "split_screen_button",
+                                    onClick = { viewModel.toggleSplitScreenMode() }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ProPillButton(
+                                icon = if (uiState.afAeLocked) Icons.Default.Lock else Icons.Default.CenterFocusStrong,
+                                label = if (uiState.afAeLocked) "AF Locked" else "AF Auto",
+                                active = uiState.afAeLocked,
+                                testTag = "focus_lock_button",
+                                onClick = {
+                                    if (uiState.afAeLocked) {
+                                        cameraInstance?.cameraControl?.cancelFocusAndMetering()
+                                        focusTapOffset = null
+                                    }
+                                    viewModel.toggleAfAeLock()
+                                }
+                            )
+
+                            ProPillButton(
+                                icon = Icons.Default.Exposure,
+                                label = if (uiState.exposureIndex == 0) "EV" else {
+                                    val ev = uiState.exposureIndex * uiState.exposureStep
+                                    String.format(Locale.US, "%+.1f", ev)
+                                },
+                                active = uiState.showExposureSlider || uiState.exposureIndex != 0,
+                                testTag = "exposure_button",
+                                onClick = { viewModel.toggleExposureSlider() }
+                            )
+
+                            ProPillButton(
+                                icon = Icons.Default.ZoomIn,
+                                label = String.format(Locale.US, "%.1fx", uiState.zoomRatio),
+                                active = uiState.showZoomSlider || uiState.zoomRatio > 1.05f || uiState.zoomRatio < 0.95f,
+                                testTag = "zoom_slider_button",
+                                onClick = { viewModel.toggleZoomSlider() }
+                            )
+
+                            ProPillButton(
+                                icon = Icons.Default.AspectRatio,
+                                label = uiState.aspectRatio.label,
+                                active = uiState.aspectRatio == CameraAspectRatio.RATIO_16_9,
+                                testTag = "aspect_ratio_button",
+                                onClick = { viewModel.cycleAspectRatio() }
+                            )
+
+                            ProPillButton(
+                                icon = Icons.Default.Timer,
+                                label = uiState.timerOption.label,
+                                active = uiState.timerOption != TimerOption.OFF,
+                                testTag = "timer_button",
+                                onClick = { viewModel.cycleTimer() }
+                            )
+
+                            ProPillButton(
+                                icon = if (uiState.gridMode == GridMode.OFF) Icons.Default.GridOff else Icons.Default.GridOn,
+                                label = uiState.gridMode.label,
+                                active = uiState.gridMode != GridMode.OFF,
+                                testTag = "grid_toggle_button",
+                                onClick = { viewModel.cycleGridMode() }
+                            )
+
+                            ProPillButton(
+                                icon = when (uiState.flashOption) {
+                                    FlashOption.AUTO -> Icons.Default.FlashAuto
+                                    FlashOption.ON -> Icons.Default.FlashOn
+                                    FlashOption.TORCH -> Icons.Default.FlashlightOn
+                                    FlashOption.OFF -> Icons.Default.FlashOff
+                                },
+                                label = uiState.flashOption.label,
+                                active = uiState.flashOption == FlashOption.ON || uiState.flashOption == FlashOption.TORCH,
+                                testTag = "flash_button",
+                                onClick = { viewModel.cycleFlash() }
+                            )
+
+                            ProPillButton(
+                                icon = Icons.Default.Tune,
+                                label = if (stampConfig.groupTag.isNotBlank()) "#${stampConfig.groupTag}" else "Stamp",
+                                active = stampConfig.groupTag.isNotBlank(),
+                                testTag = "customize_stamp_button",
+                                onClick = { viewModel.setCustomizeSheetVisible(true) }
+                            )
+                        }
+
+                        if (stampConfig.overlayEnabled && stampConfig.stampPosition == StampPosition.TOP) {
+                            GpsOverlayCard(
+                                telemetry = gpsTelemetry,
+                                stampConfig = stampConfig,
+                                modifier = Modifier
+                                    .widthIn(max = 520.dp)
+                                    .testTag("live_gps_overlay_card")
+                            )
+                        }
+                    }
+
+                    if (isWideLandscape) {
+                        if (stampConfig.overlayEnabled && stampConfig.stampPosition == StampPosition.BOTTOM) {
+                            GpsOverlayCard(
+                                telemetry = gpsTelemetry,
+                                stampConfig = stampConfig,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .navigationBarsPadding()
+                                    .padding(start = 18.dp, bottom = 18.dp, end = 136.dp)
+                                    .widthIn(max = 460.dp)
+                                    .testTag("live_gps_overlay_card")
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                                    )
+                                )
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 18.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.SpaceEvenly,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            ZoomPresetColumn(
+                                minZoom = uiState.minZoomRatio,
+                                zoomRatio = uiState.zoomRatio,
+                                maxZoomRatio = uiState.maxZoomRatio,
+                                onSelectZoom = { viewModel.setZoomRatio(it) }
+                            )
+
+                            FlipCameraButton(onClick = { viewModel.flipCamera() })
+
+                            ShutterButton(
+                                isCapturing = uiState.isCapturing,
+                                isCountingDown = uiState.countdownRemaining != null,
+                                enabled = !uiState.isCapturing && imageCapture != null,
+                                onClick = onShutterPressed
+                            )
+
+                            GalleryThumbnailButton(
+                                latestPhoto = latestPhoto,
+                                photoCount = totalPhotoCount,
+                                onClick = onNavigateToGallery
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(290.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                                    )
+                                )
                         )
 
-                        ShutterButton(
-                            isCapturing = uiState.isCapturing,
-                            enabled = !uiState.isCapturing && imageCapture != null,
-                            onClick = triggerCapture
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            AnimatedVisibility(visible = uiState.showZoomSlider) {
+                                CameraAdjustmentBar(
+                                    title = "Zoom ${String.format(Locale.US, "%.1fx", uiState.zoomRatio)}",
+                                    value = uiState.zoomRatio,
+                                    valueRange = uiState.minZoomRatio..uiState.maxZoomRatio,
+                                    onValueChange = { viewModel.setZoomRatio(it) },
+                                    onClose = { viewModel.toggleZoomSlider() }
+                                )
+                            }
 
-                        FlipCameraButton(onClick = { viewModel.flipCamera() })
+                            AnimatedVisibility(visible = uiState.showExposureSlider) {
+                                val ev = uiState.exposureIndex * uiState.exposureStep
+                                CameraAdjustmentBar(
+                                    title = String.format(Locale.US, "Exposure %+.1f EV", ev),
+                                    value = uiState.exposureIndex.toFloat(),
+                                    valueRange = uiState.minExposureIndex.toFloat()..uiState.maxExposureIndex.toFloat(),
+                                    onValueChange = { viewModel.setExposureIndex(it.roundToInt()) },
+                                    onClose = { viewModel.toggleExposureSlider() }
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = stampConfig.overlayEnabled && stampConfig.stampPosition == StampPosition.BOTTOM,
+                                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                                    slideInVertically { it / 4 },
+                                exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                                    slideOutVertically { it / 4 }
+                            ) {
+                                GpsOverlayCard(
+                                    telemetry = gpsTelemetry,
+                                    stampConfig = stampConfig,
+                                    modifier = Modifier
+                                        .widthIn(max = 520.dp)
+                                        .padding(bottom = 10.dp)
+                                        .testTag("live_gps_overlay_card")
+                                )
+                            }
+
+                            ZoomPresetRow(
+                                minZoom = uiState.minZoomRatio,
+                                zoomRatio = uiState.zoomRatio,
+                                maxZoomRatio = uiState.maxZoomRatio,
+                                onSelectZoom = { viewModel.setZoomRatio(it) }
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 420.dp)
+                                    .padding(bottom = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                GalleryThumbnailButton(
+                                    latestPhoto = latestPhoto,
+                                    photoCount = totalPhotoCount,
+                                    onClick = onNavigateToGallery
+                                )
+
+                                ShutterButton(
+                                    isCapturing = uiState.isCapturing,
+                                    isCountingDown = uiState.countdownRemaining != null,
+                                    enabled = !uiState.isCapturing && imageCapture != null,
+                                    onClick = onShutterPressed
+                                )
+
+                                FlipCameraButton(onClick = { viewModel.flipCamera() })
+                            }
+                        }
                     }
                 }
             }
@@ -747,463 +973,5 @@ fun CameraScreen(
             onDismiss = { viewModel.setCustomizeSheetVisible(false) },
             onUpdateConfig = { transform -> viewModel.updateStampConfig(transform) }
         )
-    }
-}
-
-@Composable
-private fun ZoomSelectorColumn(
-    zoomRatio: Float,
-    maxZoomRatio: Float,
-    onSelectZoom: (Float) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(Color.Black.copy(alpha = 0.50f))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        listOf(1.0f, 2.0f).forEach { zoom ->
-            if (zoom <= maxZoomRatio) {
-                val selected = kotlin.math.abs(zoomRatio - zoom) < 0.25f
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (selected) AmberSignal else Color.Transparent)
-                        .clickable { onSelectZoom(zoom) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = "${zoom.toInt()}x",
-                        color = Color.White,
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GalleryThumbnailButton(
-    latestPhoto: PhotoEntity?,
-    photoCount: Int,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(58.dp)
-            .testTag("open_gallery_button"),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .background(SlateCard)
-                .border(1.5.dp, Color.White.copy(alpha = 0.38f), RoundedCornerShape(15.dp))
-                .clickable(onClick = onClick),
-            contentAlignment = Alignment.Center
-        ) {
-            if (latestPhoto != null) {
-                AsyncImage(
-                    model = File(latestPhoto.filePath),
-                    contentDescription = stringResource(R.string.cd_open_gallery),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.PhotoLibrary,
-                    contentDescription = stringResource(R.string.cd_open_gallery),
-                    tint = Color.White,
-                    modifier = Modifier.size(25.dp)
-                )
-            }
-        }
-
-        if (photoCount > 0) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .clip(CircleShape)
-                    .background(AmberSignal)
-                    .padding(horizontal = 5.dp, vertical = 1.dp)
-            ) {
-                Text(
-                    text = if (photoCount > 99) "99+" else photoCount.toString(),
-                    color = Color.White,
-                    fontFamily = JetBrainsMonoFamily,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShutterButton(
-    isCapturing: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val shutterScale by animateFloatAsState(
-        targetValue = if (isCapturing) 0.88f else 1.0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "shutter_scale"
-    )
-    Box(
-        modifier = Modifier
-            .size(80.dp)
-            .scale(shutterScale)
-            .clip(CircleShape)
-            .border(4.dp, Color.White, CircleShape)
-            .padding(6.dp)
-            .clip(CircleShape)
-            .background(if (isCapturing) AmberSignal else Color.White)
-            .clickable(enabled = enabled, onClick = onClick)
-            .testTag("shutter_button"),
-        contentAlignment = Alignment.Center
-    ) {
-        if (isCapturing) {
-            CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 2.5.dp,
-                modifier = Modifier.size(26.dp)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .border(2.dp, AmberSignal.copy(alpha = 0.65f), CircleShape)
-            )
-        }
-    }
-}
-
-@Composable
-private fun FlipCameraButton(onClick: () -> Unit) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .size(54.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.16f))
-            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-            .testTag("flip_camera_button")
-    ) {
-        Icon(
-            imageVector = Icons.Default.Cameraswitch,
-            contentDescription = stringResource(R.string.cd_switch_camera),
-            tint = Color.White,
-            modifier = Modifier.size(25.dp)
-        )
-    }
-}
-
-@Composable
-private fun GpsStatusPill(
-    hasPermission: Boolean,
-    hasFix: Boolean,
-    isAcquiring: Boolean,
-    accuracyMeters: Float?,
-    onClick: () -> Unit
-) {
-    val dotColor = when {
-        !hasPermission -> Color(0xFFFF5C5C)
-        hasFix -> TealGps
-        else -> WarningGold
-    }
-    val text = when {
-        !hasPermission -> "GPS Off"
-        hasFix && accuracyMeters != null -> "GPS ±${accuracyMeters.toInt()}m"
-        hasFix -> "GPS Locked"
-        isAcquiring -> "Acquiring"
-        else -> "No Signal"
-    }
-
-    Surface(
-        onClick = onClick,
-        color = Color.Black.copy(alpha = 0.58f),
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.45f)),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .semantics(mergeDescendants = true) {}
-            .testTag("gps_status_pill")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Text(
-                text = text,
-                color = Color.White,
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium
-            )
-            Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = "Refresh GPS",
-                tint = Color.White.copy(alpha = 0.72f),
-                modifier = Modifier.size(14.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun OverlayToggleChip(
-    enabled: Boolean,
-    onToggle: () -> Unit
-) {
-    Surface(
-        onClick = onToggle,
-        color = if (enabled) TealGps.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.58f),
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (enabled) TealGps else Color.White.copy(alpha = 0.30f)
-        ),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .semantics(mergeDescendants = true) {}
-            .testTag("toggle_overlay_button")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = if (enabled) Icons.Default.LocationOn else Icons.Default.LocationOff,
-                contentDescription = stringResource(R.string.cd_toggle_overlay),
-                tint = if (enabled) TealGps else Color.White.copy(alpha = 0.75f),
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = if (enabled) stringResource(R.string.overlay_on) else stringResource(R.string.overlay_off),
-                color = if (enabled) TealGps else Color.White.copy(alpha = 0.85f),
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp)
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun StampCustomizeSheet(
-    stampConfig: StampConfig,
-    onDismiss: () -> Unit,
-    onUpdateConfig: ((StampConfig) -> StampConfig) -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var tagDraft by remember(stampConfig.groupTag) { mutableStateOf(stampConfig.groupTag) }
-    val presetTags = listOf("Field Log", "Site Survey", "Travel", "Delivery", "Inspection")
-
-    ModalBottomSheet(
-        onDismissRequest = {
-            onUpdateConfig { it.copy(groupTag = tagDraft.trim()) }
-            onDismiss()
-        },
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "GPS Stamp Customization",
-                style = MaterialTheme.typography.titleLarge
-            )
-            Text(
-                text = "Choose what appears on the live viewfinder and captured photos. Full GPS EXIF metadata is always embedded.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            OutlinedTextField(
-                value = tagDraft,
-                onValueChange = {
-                    tagDraft = it
-                    onUpdateConfig { cfg -> cfg.copy(groupTag = it) }
-                },
-                label = { Text("Project / Group Tag (optional)") },
-                placeholder = { Text("e.g., Site Survey, Field Team A") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("group_tag_input")
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                presetTags.forEach { preset ->
-                    val selected = tagDraft.equals(preset, ignoreCase = true)
-                    FilterChip(
-                        selected = selected,
-                        onClick = {
-                            val next = if (selected) "" else preset
-                            tagDraft = next
-                            onUpdateConfig { it.copy(groupTag = next) }
-                        },
-                        label = { Text(preset) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.primary
-                        )
-                    )
-                }
-            }
-
-            StampToggleRow("Show GPS Overlay on Photos", stampConfig.overlayEnabled) { checked ->
-                onUpdateConfig { it.copy(overlayEnabled = checked) }
-            }
-            StampToggleRow("Mini Radar Map", stampConfig.showMiniMap) { checked ->
-                onUpdateConfig { it.copy(showMiniMap = checked) }
-            }
-            StampToggleRow("Street Address", stampConfig.showAddress) { checked ->
-                onUpdateConfig { it.copy(showAddress = checked) }
-            }
-            StampToggleRow("Latitude & Longitude", stampConfig.showCoordinates) { checked ->
-                onUpdateConfig { it.copy(showCoordinates = checked) }
-            }
-            StampToggleRow("Altitude & Accuracy", stampConfig.showAltitudeAccuracy) { checked ->
-                onUpdateConfig { it.copy(showAltitudeAccuracy = checked) }
-            }
-            StampToggleRow("Compass Heading", stampConfig.showCompass) { checked ->
-                onUpdateConfig { it.copy(showCompass = checked) }
-            }
-            StampToggleRow("Date & Timestamp", stampConfig.showTimestamp) { checked ->
-                onUpdateConfig { it.copy(showTimestamp = checked) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StampToggleRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 6.dp, horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(text = label, style = MaterialTheme.typography.bodyLarge)
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = AmberSignal)
-        )
-    }
-}
-
-@Composable
-private fun CameraPermissionView(
-    photoCount: Int,
-    onRequestPermissions: () -> Unit,
-    onOpenGallery: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(SlateDeep, Color(0xFF071117))
-                )
-            )
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 420.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(SlateCard)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(AmberSignal.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.LocationOn,
-                    contentDescription = null,
-                    tint = AmberSignal,
-                    modifier = Modifier.size(34.dp)
-                )
-            }
-            Text(
-                text = stringResource(R.string.permission_title),
-                style = MaterialTheme.typography.headlineSmall,
-                color = Color.White,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = stringResource(R.string.permission_body),
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color(0xFFB4C6D4),
-                textAlign = TextAlign.Center
-            )
-            Button(
-                onClick = onRequestPermissions,
-                colors = ButtonDefaults.buttonColors(containerColor = AmberSignal),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("grant_permissions_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.permission_button),
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (photoCount > 0) {
-                OutlinedButton(
-                    onClick = onOpenGallery,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Text("Browse Gallery ($photoCount)")
-                }
-            }
-        }
     }
 }

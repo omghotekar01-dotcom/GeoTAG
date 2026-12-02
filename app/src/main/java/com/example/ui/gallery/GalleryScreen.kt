@@ -87,6 +87,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.GallerySortOption
 import com.example.model.GeoMath
+import com.example.ui.components.TerraStampMark
 import com.example.ui.theme.AmberSignal
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.TealGps
@@ -122,16 +123,22 @@ fun GalleryScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = "Photo Log",
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        Text(
-                            text = "${filteredPhotos.size} ${if (filteredPhotos.size == 1) "photo" else "photos"} • ${locationChips.size} ${if (locationChips.size == 1) "location" else "locations"}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TerraStampMark(size = 30.dp)
+                        Column {
+                            Text(
+                                text = "TerraStamp Log",
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = "${filteredPhotos.size} ${if (filteredPhotos.size == 1) "photo" else "photos"} • ${locationChips.size} ${if (locationChips.size == 1) "location" else "locations"}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 },
                 navigationIcon = {

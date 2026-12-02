@@ -9,13 +9,13 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.res.ResourcesCompat
@@ -24,7 +24,10 @@ import com.example.R
 import com.example.data.local.PhotoEntity
 import com.example.model.ExifMetadataSummary
 import com.example.model.GpsTelemetry
+import com.example.model.MapTileStyle
 import com.example.model.StampConfig
+import com.example.model.StampPosition
+import com.example.model.StampStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -56,7 +59,6 @@ class PhotoProcessor(private val context: Context) {
         val fileName = "TerraStamp_$timeStampName.jpg"
         val destFile = File(photosDir, fileName)
 
-        // 1. Decode raw image and normalize orientation
         val rawExif = ExifInterface(tempRawFile.absolutePath)
         val orientation = rawExif.getAttributeInt(
             ExifInterface.TAG_ORIENTATION,
@@ -74,8 +76,7 @@ class PhotoProcessor(private val context: Context) {
             decoded.recycle()
         }
 
-        // Constrain huge 12MP+ buffers slightly for smooth memory & crisp rendering
-        val maxEdge = 2560
+        val maxEdge = 2800
         if (orientedBitmap.width > maxEdge || orientedBitmap.height > maxEdge) {
             val scale = min(
                 maxEdge.toFloat() / orientedBitmap.width,
@@ -99,7 +100,6 @@ class PhotoProcessor(private val context: Context) {
             orientedBitmap.copy(Bitmap.Config.ARGB_8888, true).also { orientedBitmap.recycle() }
         }
 
-        // 2. Burn GPS visual overlay if enabled
         if (stampConfig.overlayEnabled) {
             drawGpsOverlayOnBitmap(
                 bitmap = finalBitmap,
@@ -112,13 +112,11 @@ class PhotoProcessor(private val context: Context) {
         val width = finalBitmap.width
         val height = finalBitmap.height
 
-        // 3. Compress to destination JPEG
         FileOutputStream(destFile).use { out ->
-            finalBitmap.compress(Bitmap.CompressFormat.JPEG, 94, out)
+            finalBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
         }
         finalBitmap.recycle()
 
-        // 4. Write GPS & metadata directly into the JPEG EXIF header
         writeExifMetadata(
             file = destFile,
             telemetry = telemetry,
@@ -126,10 +124,7 @@ class PhotoProcessor(private val context: Context) {
             capturedMillis = capturedMillis
         )
 
-        // 5. Export copy to system MediaStore Pictures/TerraStamp (zero storage permissions needed on API 29+)
         val mediaUri = exportToMediaStore(destFile, fileName, capturedMillis)
-
-        // Clean up temp capture file
         runCatching { tempRawFile.delete() }
 
         PhotoEntity(
@@ -187,6 +182,11 @@ class PhotoProcessor(private val context: Context) {
         config: StampConfig,
         capturedMillis: Long
     ) {
+        // Capture a center-cropped scene preview BEFORE drawing the overlay card for MAP_AND_PIP mode
+        val sceneThumb: Bitmap? = if (config.stampStyle == StampStyle.MAP_AND_PIP) {
+            createCenterSceneThumbnail(bitmap)
+        } else null
+
         val canvas = Canvas(bitmap)
         val w = bitmap.width.toFloat()
         val h = bitmap.height.toFloat()
@@ -203,18 +203,25 @@ class PhotoProcessor(private val context: Context) {
         }.getOrNull() ?: Typeface.MONOSPACE
 
         val outerMargin = 28f * unit
-        val cardPadding = 22f * unit
-        val miniMapSize = if (config.showMiniMap) 150f * unit else 0f
-        val gapBetweenMapAndText = if (config.showMiniMap) 20f * unit else 0f
+        val cardPadding = if (config.stampStyle == StampStyle.MINIMAL_BANNER) 16f * unit else 22f * unit
+        val showMap = config.showMiniMap && config.stampStyle != StampStyle.MINIMAL_BANNER
+        val miniMapSize = if (showMap) {
+            if (config.stampStyle == StampStyle.FIELD_WATERMARK) 132f * unit else 150f * unit
+        } else 0f
+        val pipWidth = if (sceneThumb != null) 116f * unit else 0f
+        val gapMap = if (showMap) 18f * unit else 0f
+        val gapPip = if (sceneThumb != null) 16f * unit else 0f
+        val logoBadgeSize = if (config.stampStyle == StampStyle.MINIMAL_BANNER && config.showBrandLogo) 46f * unit else 0f
+        val gapLogo = if (logoBadgeSize > 0f) 14f * unit else 0f
 
         val cardWidth = w - (outerMargin * 2f)
-        val textMaxWidth = (cardWidth - cardPadding * 2f - miniMapSize - gapBetweenMapAndText)
-            .toInt()
-            .coerceAtLeast(120)
+        val textMaxWidth = (
+            cardWidth - cardPadding * 2f - miniMapSize - gapMap - pipWidth - gapPip - logoBadgeSize - gapLogo
+            ).toInt().coerceAtLeast(120)
 
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 31f * unit
+            textSize = if (config.stampStyle == StampStyle.MINIMAL_BANNER) 26f * unit else 31f * unit
             typeface = Typeface.create(spaceGrotesk, Typeface.BOLD)
         }
 
@@ -225,9 +232,15 @@ class PhotoProcessor(private val context: Context) {
         }
 
         val monoPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(45, 212, 191) // TealGps
+            color = Color.rgb(45, 212, 191)
             textSize = 21f * unit
             typeface = Typeface.create(mono, Typeface.BOLD)
+        }
+
+        val notePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 216, 196)
+            textSize = 20f * unit
+            typeface = jakarta
         }
 
         val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -237,19 +250,18 @@ class PhotoProcessor(private val context: Context) {
         }
 
         val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(255, 107, 43) // AmberSignal
+            color = Color.rgb(255, 107, 43)
             textSize = 18f * unit
             typeface = Typeface.create(spaceGrotesk, Typeface.BOLD)
         }
 
-        // Build text layouts cleanly
         val headline = telemetry.headlineLocation
         val headlineLayout = StaticLayout.Builder
             .obtain(headline, 0, headline.length, titlePaint, textMaxWidth)
             .setMaxLines(2)
             .build()
 
-        val addressText = if (config.showAddress) {
+        val addressText = if (config.showAddress && config.stampStyle != StampStyle.MINIMAL_BANNER) {
             telemetry.fullAddress.ifBlank {
                 if (telemetry.hasFix) "Coordinates captured via device GPS" else "Location address unavailable"
             }
@@ -262,10 +274,18 @@ class PhotoProcessor(private val context: Context) {
                 .build()
         } else null
 
-        val coordsText = if (config.showCoordinates) telemetry.formattedCoordinates() else ""
+        val coordsText = if (config.showCoordinates) telemetry.formattedCoordinates(config.coordFormat) else ""
         val coordsLayout = if (coordsText.isNotBlank()) {
             StaticLayout.Builder
                 .obtain(coordsText, 0, coordsText.length, monoPaint, textMaxWidth)
+                .setMaxLines(1)
+                .build()
+        } else null
+
+        val noteText = config.customNote.trim()
+        val noteLayout = if (noteText.isNotBlank() && config.stampStyle != StampStyle.MINIMAL_BANNER) {
+            StaticLayout.Builder
+                .obtain(noteText, 0, noteText.length, notePaint, textMaxWidth)
                 .setMaxLines(1)
                 .build()
         } else null
@@ -289,100 +309,230 @@ class PhotoProcessor(private val context: Context) {
         } else null
 
         val groupText = config.groupTag.trim()
-        val groupLineHeight = if (groupText.isNotBlank()) 32f * unit else 0f
+        val headerRowHeight = if (groupText.isNotBlank() || config.showBrandLogo || config.stampStyle == StampStyle.FIELD_WATERMARK) {
+            if (config.stampStyle == StampStyle.MINIMAL_BANNER) 0f else 34f * unit
+        } else 0f
 
-        val textStackHeight = headlineLayout.height +
-            (addressLayout?.let { it.height + 6f * unit } ?: 0f) +
-            (coordsLayout?.let { it.height + 8f * unit } ?: 0f) +
-            (metaLayout?.let { it.height + 8f * unit } ?: 0f) +
-            groupLineHeight
+        val textStackHeight = headerRowHeight +
+            headlineLayout.height +
+            (addressLayout?.let { it.height + 5f * unit } ?: 0f) +
+            (coordsLayout?.let { it.height + 7f * unit } ?: 0f) +
+            (noteLayout?.let { it.height + 5f * unit } ?: 0f) +
+            (metaLayout?.let { it.height + 7f * unit } ?: 0f)
 
-        val contentHeight = maxOf(miniMapSize, textStackHeight)
+        val contentHeight = maxOf(miniMapSize, textStackHeight, logoBadgeSize)
         val cardHeight = contentHeight + cardPadding * 2f
-        val cardTop = h - outerMargin - cardHeight
-        val cardRect = RectF(outerMargin, cardTop, w - outerMargin, h - outerMargin)
+        val cardTop = if (config.stampPosition == StampPosition.TOP) {
+            outerMargin
+        } else {
+            h - outerMargin - cardHeight
+        }
+        val cardRect = RectF(outerMargin, cardTop, w - outerMargin, cardTop + cardHeight)
 
-        // Draw translucent dark-slate glass card
+        val bgAlphaInt = (config.stampAlpha.coerceIn(0.45f, 0.96f) * 255).toInt()
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(208, 11, 20, 26)
+            color = if (config.stampStyle == StampStyle.FIELD_WATERMARK) {
+                Color.argb(bgAlphaInt, 10, 22, 32)
+            } else {
+                Color.argb(bgAlphaInt, 11, 20, 26)
+            }
             style = Paint.Style.FILL
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(72, 255, 255, 255)
+            color = if (config.stampStyle == StampStyle.FIELD_WATERMARK) {
+                Color.argb(150, 255, 107, 43)
+            } else {
+                Color.argb(72, 255, 255, 255)
+            }
             style = Paint.Style.STROKE
-            strokeWidth = 2f * unit
+            strokeWidth = 2.2f * unit
         }
         val cornerRadius = 22f * unit
         canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, bgPaint)
         canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, borderPaint)
 
-        // Draw mini radar map tile if enabled
-        if (config.showMiniMap) {
-            val mapLeft = cardRect.left + cardPadding
-            val mapTop = cardRect.top + (cardHeight - miniMapSize) / 2f
-            val mapRect = RectF(mapLeft, mapTop, mapLeft + miniMapSize, mapTop + miniMapSize)
-            drawMiniRadarMap(canvas, mapRect, telemetry.azimuthDegrees, telemetry.hasFix, unit)
+        var currentX = cardRect.left + cardPadding
+
+        if (logoBadgeSize > 0f) {
+            val logoCy = cardRect.top + cardHeight / 2f
+            drawBrandMark(canvas, currentX + logoBadgeSize / 2f, logoCy, logoBadgeSize / 2f)
+            currentX += logoBadgeSize + gapLogo
         }
 
-        // Draw text column
-        val textX = cardRect.left + cardPadding + miniMapSize + gapBetweenMapAndText
+        if (showMap) {
+            val mapTop = cardRect.top + (cardHeight - miniMapSize) / 2f
+            val mapRect = RectF(currentX, mapTop, currentX + miniMapSize, mapTop + miniMapSize)
+            drawMapTile(canvas, mapRect, telemetry.azimuthDegrees, telemetry.hasFix, config.mapTileStyle, unit)
+            currentX += miniMapSize + gapMap
+        }
+
+        if (sceneThumb != null) {
+            val pipTop = cardRect.top + (cardHeight - miniMapSize) / 2f
+            val pipRect = RectF(currentX, pipTop, currentX + pipWidth, pipTop + miniMapSize)
+            drawScenePipThumbnail(canvas, sceneThumb, pipRect, unit)
+            sceneThumb.recycle()
+            currentX += pipWidth + gapPip
+        }
+
         var cursorY = cardRect.top + cardPadding
 
-        // Optional group tag pill + brand tag
-        if (groupText.isNotBlank()) {
-            val tagDisplay = "# $groupText"
-            val tagWidth = badgePaint.measureText(tagDisplay) + 20f * unit
-            val tagRect = RectF(textX, cursorY, textX + tagWidth, cursorY + 28f * unit)
-            val tagBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(55, 255, 107, 43)
+        if (headerRowHeight > 0f) {
+            var headerTextX = currentX
+            if (config.showBrandLogo) {
+                val markR = 12f * unit
+                drawBrandMark(canvas, headerTextX + markR, cursorY + 13f * unit, markR)
+                headerTextX += markR * 2f + 8f * unit
             }
-            canvas.drawRoundRect(tagRect, 8f * unit, 8f * unit, tagBg)
-            canvas.drawText(tagDisplay, textX + 10f * unit, cursorY + 20f * unit, badgePaint)
-            cursorY += groupLineHeight
+            val label = if (config.stampStyle == StampStyle.FIELD_WATERMARK) {
+                "TERRASTAMP FIELD REPORT"
+            } else {
+                "TERRASTAMP GPS"
+            }
+            val headerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (config.stampStyle == StampStyle.FIELD_WATERMARK) {
+                    Color.rgb(255, 107, 43)
+                } else {
+                    Color.rgb(45, 212, 191)
+                }
+                textSize = 16.5f * unit
+                typeface = Typeface.create(mono, Typeface.BOLD)
+            }
+            canvas.drawText(label, headerTextX, cursorY + 19f * unit, headerPaint)
+
+            if (groupText.isNotBlank()) {
+                val tagDisplay = "#$groupText"
+                val tagWidth = badgePaint.measureText(tagDisplay) + 20f * unit
+                val tagLeft = cardRect.right - cardPadding - tagWidth
+                val tagRect = RectF(tagLeft, cursorY, cardRect.right - cardPadding, cursorY + 26f * unit)
+                val tagBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(58, 255, 107, 43)
+                }
+                canvas.drawRoundRect(tagRect, 8f * unit, 8f * unit, tagBg)
+                canvas.drawText(tagDisplay, tagLeft + 10f * unit, cursorY + 19f * unit, badgePaint)
+            }
+            cursorY += headerRowHeight
         }
 
         canvas.save()
-        canvas.translate(textX, cursorY)
+        canvas.translate(currentX, cursorY)
         headlineLayout.draw(canvas)
         canvas.restore()
-        cursorY += headlineLayout.height + 6f * unit
+        cursorY += headlineLayout.height + 5f * unit
 
         addressLayout?.let { layout ->
             canvas.save()
-            canvas.translate(textX, cursorY)
+            canvas.translate(currentX, cursorY)
             layout.draw(canvas)
             canvas.restore()
-            cursorY += layout.height + 8f * unit
+            cursorY += layout.height + 7f * unit
         }
 
         coordsLayout?.let { layout ->
             canvas.save()
-            canvas.translate(textX, cursorY)
+            canvas.translate(currentX, cursorY)
             layout.draw(canvas)
             canvas.restore()
-            cursorY += layout.height + 8f * unit
+            cursorY += layout.height + 6f * unit
+        }
+
+        noteLayout?.let { layout ->
+            canvas.save()
+            canvas.translate(currentX, cursorY)
+            layout.draw(canvas)
+            canvas.restore()
+            cursorY += layout.height + 5f * unit
         }
 
         metaLayout?.let { layout ->
             canvas.save()
-            canvas.translate(textX, cursorY)
+            canvas.translate(currentX, cursorY)
             layout.draw(canvas)
             canvas.restore()
         }
     }
 
-    private fun drawMiniRadarMap(
+    private fun createCenterSceneThumbnail(source: Bitmap): Bitmap {
+        val size = min(source.width, source.height) / 2
+        val left = ((source.width - size) / 2).coerceAtLeast(0)
+        val top = ((source.height - size) / 2).coerceAtLeast(0)
+        val crop = Bitmap.createBitmap(source, left, top, size.coerceAtLeast(1), size.coerceAtLeast(1))
+        return Bitmap.createScaledBitmap(crop, 220, 280, true).also {
+            if (it !== crop) crop.recycle()
+        }
+    }
+
+    private fun drawScenePipThumbnail(
+        canvas: Canvas,
+        thumb: Bitmap,
+        rect: RectF,
+        unit: Float
+    ) {
+        val clipSave = canvas.save()
+        val clipPath = Path().apply {
+            addRoundRect(rect, 14f * unit, 14f * unit, Path.Direction.CW)
+        }
+        canvas.clipPath(clipPath)
+        canvas.drawBitmap(thumb, Rect(0, 0, thumb.width, thumb.height), rect, Paint(Paint.FILTER_BITMAP_FLAG))
+
+        val labelBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(175, 11, 20, 26)
+        }
+        canvas.drawRect(rect.left, rect.bottom - 24f * unit, rect.right, rect.bottom, labelBg)
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 13f * unit
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("SCENE", rect.centerX(), rect.bottom - 7f * unit, labelPaint)
+        canvas.restoreToCount(clipSave)
+
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 107, 43)
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f * unit
+        }
+        canvas.drawRoundRect(rect, 14f * unit, 14f * unit, border)
+    }
+
+    private fun drawBrandMark(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(11, 31, 42) }
+        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(45, 212, 191)
+            style = Paint.Style.STROKE
+            strokeWidth = radius * 0.20f
+        }
+        val pin = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 107, 43) }
+        val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+        canvas.drawCircle(cx, cy, radius, bg)
+        canvas.drawCircle(cx, cy, radius * 0.84f, ring)
+        canvas.drawCircle(cx, cy, radius * 0.42f, pin)
+        canvas.drawCircle(cx, cy, radius * 0.16f, dot)
+    }
+
+    private fun drawMapTile(
         canvas: Canvas,
         rect: RectF,
         azimuthDegrees: Float,
         hasFix: Boolean,
+        tileStyle: MapTileStyle,
         unit: Float
     ) {
-        val mapBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(17, 36, 48)
+        val mapBgColor = when (tileStyle) {
+            MapTileStyle.RADAR_DARK -> Color.rgb(16, 34, 46)
+            MapTileStyle.SATELLITE_GRID -> Color.rgb(18, 41, 34)
+            MapTileStyle.LIGHT_CARTO -> Color.rgb(234, 240, 236)
         }
+        val mapBorderColor = when (tileStyle) {
+            MapTileStyle.RADAR_DARK -> Color.argb(120, 45, 212, 191)
+            MapTileStyle.SATELLITE_GRID -> Color.argb(135, 52, 211, 153)
+            MapTileStyle.LIGHT_CARTO -> Color.rgb(148, 163, 184)
+        }
+
+        val mapBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = mapBgColor }
         val mapBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(110, 45, 212, 191)
+            color = mapBorderColor
             style = Paint.Style.STROKE
             strokeWidth = 2f * unit
         }
@@ -394,57 +544,101 @@ class PhotoProcessor(private val context: Context) {
         }
         canvas.clipPath(clipPath)
 
-        // Subtle topographic coordinate grid
-        val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(38, 158, 179, 194)
-            strokeWidth = 1.2f * unit
-        }
-        val step = rect.width() / 4f
-        for (i in 1..3) {
-            val x = rect.left + step * i
-            val y = rect.top + step * i
-            canvas.drawLine(x, rect.top, x, rect.bottom, gridPaint)
-            canvas.drawLine(rect.left, y, rect.right, y, gridPaint)
-        }
-
         val cx = rect.centerX()
         val cy = rect.centerY()
 
-        // Radar concentric rings
-        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(70, 45, 212, 191)
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * unit
-        }
-        canvas.drawCircle(cx, cy, rect.width() * 0.34f, ringPaint)
-        canvas.drawCircle(cx, cy, rect.width() * 0.18f, ringPaint)
+        when (tileStyle) {
+            MapTileStyle.RADAR_DARK -> {
+                val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(38, 158, 179, 194)
+                    strokeWidth = 1.2f * unit
+                }
+                val step = rect.width() / 4f
+                for (i in 1..3) {
+                    val x = rect.left + step * i
+                    val y = rect.top + step * i
+                    canvas.drawLine(x, rect.top, x, rect.bottom, gridPaint)
+                    canvas.drawLine(rect.left, y, rect.right, y, gridPaint)
+                }
+                val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(75, 45, 212, 191)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 1.6f * unit
+                }
+                canvas.drawCircle(cx, cy, rect.width() * 0.34f, ringPaint)
+                canvas.drawCircle(cx, cy, rect.width() * 0.18f, ringPaint)
+            }
 
-        // Accuracy halo
+            MapTileStyle.SATELLITE_GRID -> {
+                val contourPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(75, 52, 211, 153)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 1.6f * unit
+                }
+                canvas.drawCircle(cx * 0.96f, cy * 0.96f, rect.width() * 0.42f, contourPaint)
+                canvas.drawCircle(cx, cy, rect.width() * 0.28f, contourPaint)
+                canvas.drawCircle(cx, cy, rect.width() * 0.16f, contourPaint)
+                val crossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(55, 167, 243, 208)
+                    strokeWidth = 1.2f * unit
+                }
+                canvas.drawLine(cx, rect.top, cx, rect.bottom, crossPaint)
+                canvas.drawLine(rect.left, cy, rect.right, cy, crossPaint)
+            }
+
+            MapTileStyle.LIGHT_CARTO -> {
+                val park = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(205, 231, 208) }
+                canvas.drawRect(
+                    rect.left + rect.width() * 0.08f,
+                    rect.top + rect.height() * 0.10f,
+                    rect.left + rect.width() * 0.42f,
+                    rect.top + rect.height() * 0.38f,
+                    park
+                )
+                val riverPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(147, 197, 253)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 10f * unit
+                }
+                val river = Path().apply {
+                    moveTo(rect.left, rect.top + rect.height() * 0.78f)
+                    quadTo(cx, rect.top + rect.height() * 0.56f, rect.right, rect.top + rect.height() * 0.72f)
+                }
+                canvas.drawPath(river, riverPaint)
+
+                val minorRoad = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    strokeWidth = 3f * unit
+                }
+                val majorRoad = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(252, 211, 77)
+                    strokeWidth = 4.5f * unit
+                }
+                canvas.drawLine(rect.left + rect.width() * 0.28f, rect.top, rect.left + rect.width() * 0.28f, rect.bottom, minorRoad)
+                canvas.drawLine(rect.left, rect.top + rect.height() * 0.36f, rect.right, rect.top + rect.height() * 0.36f, minorRoad)
+                canvas.drawLine(rect.left, rect.top + rect.height() * 0.62f, rect.right, rect.top + rect.height() * 0.25f, majorRoad)
+                canvas.drawLine(rect.left + rect.width() * 0.64f, rect.top, rect.left + rect.width() * 0.56f, rect.bottom, majorRoad)
+            }
+        }
+
         val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (hasFix) Color.argb(55, 45, 212, 191) else Color.argb(45, 251, 191, 36)
-            style = Paint.Style.FILL
         }
         canvas.drawCircle(cx, cy, rect.width() * 0.22f, haloPaint)
 
-        // Bearing direction tick
         val angleRad = Math.toRadians((azimuthDegrees - 90f).toDouble())
-        val needleLen = rect.width() * 0.38f
+        val needleLen = rect.width() * 0.36f
         val nx = cx + (cos(angleRad) * needleLen).toFloat()
         val ny = cy + (sin(angleRad) * needleLen).toFloat()
         val needlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(45, 212, 191)
+            color = if (tileStyle == MapTileStyle.LIGHT_CARTO) Color.rgb(15, 118, 110) else Color.rgb(45, 212, 191)
             strokeWidth = 2.6f * unit
             strokeCap = Paint.Cap.ROUND
         }
         canvas.drawLine(cx, cy, nx, ny, needlePaint)
 
-        // Center GPS pin dot
-        val pinOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-        }
-        val pinInner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(255, 107, 43)
-        }
+        val pinOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        val pinInner = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 107, 43) }
         canvas.drawCircle(cx, cy, 11f * unit, pinOuter)
         canvas.drawCircle(cx, cy, 8f * unit, pinInner)
 
@@ -491,6 +685,9 @@ class PhotoProcessor(private val context: Context) {
             put("country", telemetry.country)
             put("address", telemetry.fullAddress)
             put("groupTag", config.groupTag.trim())
+            put("customNote", config.customNote.trim())
+            put("stampStyle", config.stampStyle.name)
+            put("mapTileStyle", config.mapTileStyle.name)
             put("overlayStamped", config.overlayEnabled)
             telemetry.accuracyMeters?.let { put("accuracyMeters", it.toDouble()) }
             put("azimuthDegrees", telemetry.azimuthDegrees.toDouble())

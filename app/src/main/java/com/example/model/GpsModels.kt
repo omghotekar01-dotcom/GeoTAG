@@ -1,11 +1,35 @@
 package com.example.model
 
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+enum class StampStyle(val label: String) {
+    CLASSIC_CARD("Classic Card"),
+    MAP_AND_PIP("Map + Scene PiP"),
+    FIELD_WATERMARK("Field Pro"),
+    MINIMAL_BANNER("Minimal")
+}
+
+enum class MapTileStyle(val label: String) {
+    RADAR_DARK("Radar Dark"),
+    SATELLITE_GRID("Topo Grid"),
+    LIGHT_CARTO("Light Map")
+}
+
+enum class CoordFormat(val label: String) {
+    DECIMAL("Decimal"),
+    DMS("DMS")
+}
+
+enum class StampPosition(val label: String) {
+    BOTTOM("Bottom"),
+    TOP("Top")
+}
 
 data class GpsTelemetry(
     val latitude: Double? = null,
@@ -38,19 +62,30 @@ data class GpsTelemetry(
             }
         }
 
-    fun formattedCoordinates(): String {
+    fun formattedCoordinates(format: CoordFormat = CoordFormat.DECIMAL): String {
         val lat = latitude ?: return "--.-----°, --.-----°"
         val lon = longitude ?: return "--.-----°, --.-----°"
         val latDir = if (lat >= 0) "N" else "S"
         val lonDir = if (lon >= 0) "E" else "W"
-        return String.format(
-            Locale.US,
-            "%.5f° %s, %.5f° %s",
-            kotlin.math.abs(lat),
-            latDir,
-            kotlin.math.abs(lon),
-            lonDir
-        )
+        return when (format) {
+            CoordFormat.DECIMAL -> String.format(
+                Locale.US,
+                "%.5f° %s, %.5f° %s",
+                abs(lat),
+                latDir,
+                abs(lon),
+                lonDir
+            )
+            CoordFormat.DMS -> "${toDms(abs(lat), latDir)}, ${toDms(abs(lon), lonDir)}"
+        }
+    }
+
+    private fun toDms(value: Double, dir: String): String {
+        val deg = value.toInt()
+        val minFloat = (value - deg) * 60.0
+        val min = minFloat.toInt()
+        val sec = (minFloat - min) * 60.0
+        return String.format(Locale.US, "%d°%02d'%04.1f\"%s", deg, min, sec, dir)
     }
 
     fun compassCardinal(): String {
@@ -69,7 +104,14 @@ data class StampConfig(
     val showAltitudeAccuracy: Boolean = true,
     val showTimestamp: Boolean = true,
     val showCompass: Boolean = true,
-    val groupTag: String = ""
+    val groupTag: String = "",
+    val stampStyle: StampStyle = StampStyle.CLASSIC_CARD,
+    val mapTileStyle: MapTileStyle = MapTileStyle.RADAR_DARK,
+    val coordFormat: CoordFormat = CoordFormat.DECIMAL,
+    val stampPosition: StampPosition = StampPosition.BOTTOM,
+    val showBrandLogo: Boolean = true,
+    val stampAlpha: Float = 0.82f,
+    val customNote: String = ""
 )
 
 enum class GallerySortOption(val label: String) {

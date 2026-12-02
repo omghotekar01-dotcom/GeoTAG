@@ -33,4 +33,9 @@
     <string name="cd_open_in_maps">Open location in Maps</string>
     <string name="cd_share_photo">Share photo</string>
     <string name="cd_delete_photo">Delete photo</string>
+    <string name="cd_split_screen">Toggle split screen view</string>
+    <string name="cd_focus_lock">Toggle focus lock</string>
+    <string name="cd_timer">Cycle self-timer</string>
+    <string name="cd_aspect_ratio">Switch aspect ratio</string>
+    <string name="cd_exposure">Adjust exposure</string>
 </resources>
